@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ice harvester</title>
+
+<style>
+body {
+    background: #171923;
+    color: white;
+    font-family: Arial, sans-serif;
+    text-align: center;
+}
+
+h1 { color: #ff5252; }
+
+canvas {
+    background: #252b3a;
+    border: 3px solid white;
+    border-radius: 10px;
+    max-width: 95%;
+}
+
+button {
+    background: #ff5252;
+    color: white;
+    border: none;
+    padding: 12px 20px;
+    margin: 5px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 16px;
+}
+
+button:hover { background: #ff7777; }
+
+#score {
+    font-size: 22px;
+    margin: 10px;
+}
+
+#highscores {
+    margin: 20px auto;
+    max-width: 300px;
+    text-align: left;
+}
+
+li { padding: 5px; }
+</style>
+</head>
+
+<body>
+
+<h1>🧊 ice harvesters 🧊⛏️</h1>
+
+<div id="score">Score: 0</div>
+<div id="enemyCount">Enemies: 1 / 15</div>
+<div id="spawnTimer">Next enemy: 60s</div>
+
+<canvas id="game" width="600" height="400"></canvas>
+
+<p>Use WASD or arrow keys to move!</p>
+
+<div>
+    <button onclick="setDirection(0,-1)">UP</button>
+    <br>
+    <button onclick="setDirection(-1,0)">LEFT</button>
+    <button onclick="setDirection(1,0)">RIGHT</button>
+    <br>
+    <button onclick="setDirection(0,1)">DOWN</button>
+</div>
+
+<button onclick="startGame()">RESTART GAME</button>
+
+<h2> High Scores</h2>
+<ol id="highscores"></ol>
+
+<script>
+
+// GAME SETUP
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+let player;
+let coin;
+let enemies = [];
+let score = 0;
+
+let gameRunning = false;
+let animationId;
+let enemySpawnTimer;
+let timerDisplay;
+let enemySpeed = 2;
+
+let secondsUntilSpawn = 60;
+
+const playerSize = 30;
+const MAX_ENEMIES = 15;
+
+
+
+// PLAYER SPRITES
+
+const playerSprites = {
+    up: new Image(),
+    down: new Image(),
+    left: new Image(),
+    right: new Image()
+};
+
+playerSprites.up.src = "ship sprites/space ship.gif";
+playerSprites.down.src = "ship sprites/space ship (2).gif";
+playerSprites.left.src = "ship sprites/space ship (1).gif";
+playerSprites.right.src = "ship sprites/space ship (3).gif";
+
+// Default direction
+let playerDirection = "down";
+
+// ENEMY SPRITE
+
+const enemySprite = new Image();
+
+enemySprite.src = "enemy sprite/enemy.png";
+
+enemySprite.onload = function() {
+    console.log("Enemy sprite loaded successfully!");
+};
+
+enemySprite.onerror = function() {
+    console.error("Could not load enemy.png. Check the file path!");
+};
+
+// COIN SPRITE
+
+const coinSprite = new Image();
+
+coinSprite.src = "asteroid sprite/ice asteroid.png";
+
+coinSprite.onload = function() {
+    console.log("Coin sprite loaded successfully!");
+};
+
+coinSprite.onerror = function() {
+    console.error("Could not load coin.png. Check the file path!");
+};
+
+// HIGH SCORES
+
+let highScores;
+
+try {
+    highScores = JSON.parse(
+        localStorage.getItem("cubeScores") || "[]"
+    );
+
+    if (!Array.isArray(highScores)) highScores = [];
+} catch {
+    highScores = [];
+}
+
+function saveScore() {
+    let name = prompt("Game over! Enter your name:");
+
+    if (!name || !name.trim()) {
+        name = "Player";
+    }
+
+    highScores.push({
+        name: name.trim().slice(0, 20),
+        score: score
+    });
+
+    highScores.sort((a, b) => b.score - a.score);
+    highScores = highScores.slice(0, 10);
+
+    localStorage.setItem(
+        "cubeScores",
+        JSON.stringify(highScores)
+    );
+
+    showHighScores();
+}
+
+function showHighScores() {
+    const list = document.getElementById("highscores");
+    list.innerHTML = "";
+
+    highScores.forEach(entry => {
+        let item = document.createElement("li");
+        item.textContent = entry.name + " - " + entry.score;
+        list.appendChild(item);
+    });
+}
+
+
+// CREATE PLAYER
+
+function createPlayer() {
+    return {
+        x: 50,
+        y: 50,
+        speed: 4,
+        dx: 0,
+        dy: 0
+    };
+}
+
+
+// CREATE COIN
+
+function createCoin() {
+    return {
+        x: Math.random() * (canvas.width - 25),
+        y: Math.random() * (canvas.height - 25),
+        size: 20
+    };
+}
+
+
+// CREATE ENEMY
+
+function createEnemy() {
+    return {
+        x: Math.random() * (canvas.width - 30),
+        y: Math.random() * (canvas.height - 30),
+        size: 30,
+
+        dx: (Math.random() < 0.5 ? -1 : 1) * enemySpeed,
+        dy: (Math.random() < 0.5 ? -1 : 1) * enemySpeed
+    };
+}
+
+
+// DRAW PLAYER
+
+function drawPlayer() {
+
+    const sprite = playerSprites[playerDirection];
+
+    if (sprite.complete && sprite.naturalWidth > 0) {
+
+        ctx.drawImage(
+            sprite,
+            player.x,
+            player.y,
+            playerSize,
+            playerSize
+        );
+
+    } else {
+
+        // Fallback while sprites load
+        ctx.fillStyle = "#ff5252";
+
+        ctx.fillRect(
+            player.x,
+            player.y,
+            playerSize,
+            playerSize
+        );
+    }
+}
+
+
+// DRAW COIN
+
+function drawCoin() {
+
+    if (coinSprite.complete && coinSprite.naturalWidth > 0) {
+
+        ctx.drawImage(
+            coinSprite,
+            coin.x,
+            coin.y,
+            coin.size,
+            coin.size
+        );
+
+    } else {
+
+        // Fallback while sprite loads
+        ctx.fillStyle = "gold";
+        ctx.beginPath();
+
+        ctx.arc(
+            coin.x + coin.size / 2,
+            coin.y + coin.size / 2,
+            coin.size / 2,
+            0,
+            Math.PI * 2
+        );
+
+        ctx.fill();
+    }
+}
+
+
+// DRAW ENEMIES
+
+function drawEnemies() {
+
+    enemies.forEach(enemy => {
+
+        if (enemySprite.complete && enemySprite.naturalWidth > 0) {
+
+            ctx.drawImage(
+                enemySprite,
+                enemy.x,
+                enemy.y,
+                enemy.size,
+                enemy.size
+            );
+
+        } else {
+
+            // Fallback while enemy sprite loads
+            ctx.fillStyle = "#2196f3";
+
+            ctx.fillRect(
+                enemy.x,
+                enemy.y,
+                enemy.size,
+                enemy.size
+            );
+        }
+
+    });
+
+}
+
+// MOVE PLAYER
+
+function movePlayer() {
+    player.x += player.dx * player.speed;
+    player.y += player.dy * player.speed;
+
+    // Wrap around the screen
+    if (player.x + playerSize < 0) {
+        player.x = canvas.width;
+    }
+
+    if (player.x > canvas.width) {
+        player.x = -playerSize;
+    }
+
+    if (player.y + playerSize < 0) {
+        player.y = canvas.height;
+    }
+
+    if (player.y > canvas.height) {
+        player.y = -playerSize;
+    }
+}
+
+
+// MOVE ENEMIES AND HANDLE COLLISIONS
+
+function moveEnemies() {
+
+    enemies.forEach(enemy => {
+        enemy.x += enemy.dx;
+        enemy.y += enemy.dy;
+
+        // Wall collisions
+
+        if (enemy.x <= 0 ||
+            enemy.x + enemy.size >= canvas.width) {
+            enemy.dx *= -1;
+        }
+
+        if (enemy.y <= 0 ||
+            enemy.y + enemy.size >= canvas.height) {
+            enemy.dy *= -1;
+        }
+    });
+
+
+    // Enemy-to-enemy collisions
+
+    for (let i = 0; i < enemies.length; i++) {
+
+        for (let j = i + 1; j < enemies.length; j++) {
+
+            let a = enemies[i];
+            let b = enemies[j];
+
+            if (collision(a, b, a.size, b.size)) {
+
+                let overlapX = Math.min(
+                    a.x + a.size - b.x,
+                    b.x + b.size - a.x
+                );
+
+                let overlapY = Math.min(
+                    a.y + a.size - b.y,
+                    b.y + b.size - a.y
+                );
+
+                if (overlapX < overlapY) {
+
+                    let direction = (a.x < b.x) ? -1 : 1;
+
+                    a.x += direction * overlapX / 2;
+                    b.x -= direction * overlapX / 2;
+
+                    let temp = a.dx;
+                    a.dx = b.dx;
+                    b.dx = temp;
+
+                } else {
+
+                    let direction = (a.y < b.y) ? -1 : 1;
+
+                    a.y += direction * overlapY / 2;
+                    b.y -= direction * overlapY / 2;
+
+                    let temp = a.dy;
+                    a.dy = b.dy;
+                    b.dy = temp;
+                }
+            }
+        }
+    }
+}
+
+
+// COLLISION DETECTION
+
+function collision(a, b, sizeA, sizeB) {
+    return (
+        a.x < b.x + sizeB &&
+        a.x + sizeA > b.x &&
+        a.y < b.y + sizeB &&
+        a.y + sizeA > b.y
+    );
+}
+
+
+// SPAWN ENEMIES
+
+function spawnEnemy() {
+
+    if (!gameRunning || enemies.length >= MAX_ENEMIES) {
+        return;
+    }
+
+    enemies.push(createEnemy());
+
+    document.getElementById("enemyCount").textContent =
+        "Enemies: " + enemies.length + " / " + MAX_ENEMIES;
+}
+
+
+// SPAWN TIMER
+
+function startSpawnTimer() {
+
+    clearInterval(enemySpawnTimer);
+    clearInterval(timerDisplay);
+
+    secondsUntilSpawn = 60;
+
+    document.getElementById("spawnTimer").textContent =
+        "Next enemy: 60s";
+
+    enemySpawnTimer = setInterval(() => {
+
+        if (!gameRunning) return;
+
+        spawnEnemy();
+
+        secondsUntilSpawn = 60;
+
+        if (enemies.length >= MAX_ENEMIES) {
+
+            clearInterval(enemySpawnTimer);
+            clearInterval(timerDisplay);
+
+            document.getElementById("spawnTimer").textContent =
+                "Maximum enemies reached!";
+        }
+
+    }, 60000);
+
+
+    // Countdown
+
+    timerDisplay = setInterval(() => {
+
+        if (!gameRunning || enemies.length >= MAX_ENEMIES) return;
+
+        secondsUntilSpawn--;
+
+        document.getElementById("spawnTimer").textContent =
+            "Next enemy: " + secondsUntilSpawn + "s";
+
+    }, 1000);
+}
+
+
+// UPDATE GAME
+
+function updateGame() {
+
+    if (!gameRunning) return;
+
+    ctx.clearRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+
+    movePlayer();
+    moveEnemies();
+
+
+    // COLLECT COIN
+
+    if (collision(
+        player,
+        coin,
+        playerSize,
+        coin.size
+    )) {
+
+        score += 10;
+
+        document.getElementById("score").textContent =
+            "Score: " + score;
+
+        coin = createCoin();
+
+
+        // Increase difficulty
+
+        if (enemySpeed < 5) {
+
+            enemySpeed += 0.2;
+
+            enemies.forEach(enemy => {
+
+                enemy.dx = Math.sign(enemy.dx) * enemySpeed;
+                enemy.dy = Math.sign(enemy.dy) * enemySpeed;
+
+            });
+        }
+    }
+
+
+    // HIT ENEMY
+
+    for (let enemy of enemies) {
+
+        if (collision(
+            player,
+            enemy,
+            playerSize,
+            enemy.size
+        )) {
+
+            endGame();
+            return;
+        }
+    }
+
+
+    // DRAW EVERYTHING
+
+    drawCoin();
+    drawEnemies();
+    drawPlayer();
+
+    animationId = requestAnimationFrame(updateGame);
+}
+
+
+// GAME OVER
+
+function endGame() {
+
+    if (!gameRunning) return;
+
+    gameRunning = false;
+
+    cancelAnimationFrame(animationId);
+
+    clearInterval(enemySpawnTimer);
+    clearInterval(timerDisplay);
+
+    ctx.fillStyle = "white";
+    ctx.font = "40px Arial";
+    ctx.textAlign = "center";
+
+    ctx.fillText(
+        "GAME OVER!",
+        canvas.width / 2,
+        canvas.height / 2
+    );
+
+    saveScore();
+}
+
+
+// KEYBOARD CONTROLS
+
+document.addEventListener("keydown", function(e) {
+
+    const key = e.key.toLowerCase();
+
+    if ([
+        "arrowup",
+        "arrowdown",
+        "arrowleft",
+        "arrowright",
+        " "
+    ].includes(key)) {
+        e.preventDefault();
+    }
+
+    switch(key) {
+
+        case "arrowup":
+        case "w":
+            setDirection(0, -1);
+            break;
+
+        case "arrowdown":
+        case "s":
+            setDirection(0, 1);
+            break;
+
+        case "arrowleft":
+        case "a":
+            setDirection(-1, 0);
+            break;
+
+        case "arrowright":
+        case "d":
+            setDirection(1, 0);
+            break;
+    }
+});
+
+
+// CHANGE DIRECTION
+
+function setDirection(x, y) {
+
+    if (!gameRunning) return;
+
+    player.dx = x;
+    player.dy = y;
+
+    if (x === 0 && y === -1) {
+        playerDirection = "up";
+    }
+
+    else if (x === 0 && y === 1) {
+        playerDirection = "down";
+    }
+
+    else if (x === -1 && y === 0) {
+        playerDirection = "left";
+    }
+
+    else if (x === 1 && y === 0) {
+        playerDirection = "right";
+    }
+}
+
+
+// START GAME
+
+function startGame() {
+
+    cancelAnimationFrame(animationId);
+
+    clearInterval(enemySpawnTimer);
+    clearInterval(timerDisplay);
+
+    player = createPlayer();
+    coin = createCoin();
+
+    playerDirection = "down";
+
+    enemySpeed = 2;
+    enemies = [createEnemy()];
+
+    score = 0;
+
+    document.getElementById("score").textContent =
+        "Score: 0";
+
+    document.getElementById("enemyCount").textContent =
+        "Enemies: 1 / " + MAX_ENEMIES;
+
+    gameRunning = true;
+
+    startSpawnTimer();
+
+    updateGame();
+}
+
+
+// INITIALIZE
+
+showHighScores();
+startGame();
+
+</script>
+
+</body>
+</html>
